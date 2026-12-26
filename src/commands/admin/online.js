@@ -7,7 +7,6 @@ module.exports = {
   slash: new SlashCommandBuilder()
     .setName('online')
     .setDescription('Post live player stats in a channel for a duration')
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addChannelOption(option => option
       .setName('channel')
       .setDescription('Channel where the status message should be posted')
@@ -23,6 +22,10 @@ module.exports = {
     return message.reply('Use the `/online` slash command to start automatic status updates.');
   },
   async slashExecute(interaction, client) {
+    if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+      return interaction.reply({ content: 'You need the Manage Server permission to use this command.', ephemeral: true });
+    }
+
     const channel = interaction.options.getChannel('channel');
     const duration = interaction.options.getInteger('duration');
     try {
