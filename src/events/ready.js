@@ -1,6 +1,7 @@
 const { checkGiveaways } = require('../utils/giveawayManager');
 const { registerSlashCommands } = require('../utils/slashCommandHandler');
 const tempVoice = require('../utils/tempVoiceManager');
+const onlineStatus = require('../utils/onlineStatus');
 const voiceXp = require('../utils/voiceXp');
 const { refreshGuildInvites } = require('../utils/inviteTracker');
 const { getGuildConfig } = require('../database/utils/GuildConfig');
@@ -31,6 +32,11 @@ module.exports = {
       await tempVoice.restoreActiveChannels(client);
     } catch (error) {
       console.error('Temporary voice recovery failed:', error);
+    }
+    try {
+      await onlineStatus.restoreOnlineUpdates(client);
+    } catch (error) {
+      console.error('Online status recovery failed:', error);
     }
     await registerSlashCommands(client);
   },

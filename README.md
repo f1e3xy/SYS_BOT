@@ -15,6 +15,10 @@
 
 The legacy prefix commands use `MESSAGE CONTENT INTENT`; temporary voice creation and `/voice` controls use slash commands and voice state events.
 
+## Online status
+
+Use `/online` with a text channel and a duration in minutes from 1 to 1440. The bot posts live player counts from `https://jekxnostalgie.online/api/stats` and refreshes the message every minute. The update job is stored in MongoDB and resumes after a bot restart. The bot needs View Channel, Send Messages, Embed Links, and Read Message History in the selected channel.
+
 ## Temporary voice
 
 An administrator can run `/tempvoice setup` without options to create a category and join-to-create voice channel. Or select an existing hub and optional category. The bot must have Manage Channels and Move Members in the hub. Setup reports missing permissions before enabling the feature.
