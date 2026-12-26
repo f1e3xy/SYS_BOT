@@ -45,6 +45,15 @@ async function registerSlashCommands(client) {
     );
     console.log(`Successfully registered ${commands.length} slash commands.`);
 
+    // Guild-scoped commands become available immediately while global updates propagate.
+    for (const guild of client.guilds.cache.values()) {
+      await rest.put(
+        Routes.applicationGuildCommands(process.env.CLIENT_ID, guild.id),
+        { body: commands }
+      );
+    }
+    console.log(`Synced slash commands to ${client.guilds.cache.size} guild(s).`);
+
     // Remove any legacy/stale commands that are no longer in the folders
     const registered = new Set(commands.map(c => c.name));
     const existing = await rest.get(Routes.applicationCommands(process.env.CLIENT_ID));
