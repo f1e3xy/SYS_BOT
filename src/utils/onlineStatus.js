@@ -16,7 +16,7 @@ async function fetchOnlineStats() {
   return stats;
 }
 
-function buildOnlineEmbed(stats, expiresAt) {
+function buildOnlineEmbed(stats) {
   const modes = Array.isArray(stats.playing_now) && stats.playing_now.length
     ? stats.playing_now.slice(0, 8).map(item => '• **' + String(item.mode || 'Unknown mode') + '** — ' + Number(item.players || 0)).join('\n')
     : 'No active matches reported.';
@@ -32,7 +32,7 @@ function buildOnlineEmbed(stats, expiresAt) {
       { name: '🏆 All-time peak', value: String(Number.isFinite(Number(stats.peak_ever)) ? stats.peak_ever : '—'), inline: true },
       { name: '🎮 Playing now', value: modes, inline: false },
     )
-    .setFooter({ text: 'API updated ' + (stats.updated_at || 'recently') + ' · Auto-updates until ' + new Date(expiresAt).toLocaleString() })
+    .setFooter({ text: 'API updated ' + (stats.updated_at || 'recently') + ' · Auto-updates every minute' })
     .setTimestamp();
 }
 
@@ -58,7 +58,7 @@ async function resolveChannel(client, record) {
 async function updateMessage(client, record) {
   const channel = await resolveChannel(client, record);
   const stats = await fetchOnlineStats();
-  const embed = buildOnlineEmbed(stats, record.expiresAt);
+  const embed = buildOnlineEmbed(stats);
   let message = await channel.messages.fetch(record.messageId).catch(() => null);
   if (message) {
     await message.edit({ embeds: [embed] });
@@ -77,22 +77,11 @@ function scheduleNext(client, channelId, generation, delay) {
   job.timer = setTimeout(() => tick(client, channelId, generation), Math.max(0, delay));
 }
 
-function schedule(client, record, firstDelay = UPDATE_INTERVAL_MS) {
+function schedule(client, record) {
   stopTimer(record.channelId);
   const generation = ++nextGeneration;
   jobs.set(record.channelId, { generation, timer: null });
-  const remaining = Math.max(0, record.expiresAt.getTime() - Date.now());
-  scheduleNext(client, record.channelId, generation, Math.min(firstDelay, remaining));
-}
-
-async function expireRecord(client, record) {
-  await updateMessage(client, record).catch(error => {
-    console.error('Final online status update failed for channel ' + record.channelId + ':', error);
-  });
-  stopTimer(record.channelId);
-  await OnlineStatusUpdate.deleteOne({ channelId: record.channelId }).catch(error => {
-    console.error('Could not remove expired online status update for channel ' + record.channelId + ':', error);
-  });
+  scheduleNext(client, record.channelId, generation, UPDATE_INTERVAL_MS);
 }
 
 async function tick(client, channelId, generation) {
@@ -106,14 +95,8 @@ async function tick(client, channelId, generation) {
       return;
     }
 
-    if (Date.now() >= record.expiresAt.getTime()) {
-      await expireRecord(client, record);
-      return;
-    }
-
     await updateMessage(client, record);
-    const nextDelay = Math.min(UPDATE_INTERVAL_MS, Math.max(0, record.expiresAt.getTime() - Date.now()));
-    scheduleNext(client, channelId, generation, nextDelay);
+    scheduleNext(client, channelId, generation, UPDATE_INTERVAL_MS);
   } catch (error) {
     console.error('Online status update failed for channel ' + channelId + ':', error);
     const currentJob = jobs.get(channelId);
@@ -123,18 +106,17 @@ async function tick(client, channelId, generation) {
   }
 }
 
-async function startOnlineUpdates(client, guild, channel, durationMinutes) {
-  const expiresAt = new Date(Date.now() + durationMinutes * 60_000);
+async function startOnlineUpdates(client, guild, channel) {
   const stats = await fetchOnlineStats();
   const existing = await OnlineStatusUpdate.findOne({ channelId: channel.id });
   let message = existing && await channel.messages.fetch(existing.messageId).catch(() => null);
-  const embed = buildOnlineEmbed(stats, expiresAt);
+  const embed = buildOnlineEmbed(stats);
   if (message) await message.edit({ embeds: [embed] });
   else message = await channel.send({ embeds: [embed] });
 
   const record = await OnlineStatusUpdate.findOneAndUpdate(
     { channelId: channel.id },
-    { guildId: guild.id, channelId: channel.id, messageId: message.id, expiresAt },
+    { guildId: guild.id, channelId: channel.id, messageId: message.id },
     { upsert: true, new: true, setDefaultsOnInsert: true },
   );
   schedule(client, record);
@@ -144,11 +126,7 @@ async function startOnlineUpdates(client, guild, channel, durationMinutes) {
 async function restoreOnlineUpdates(client) {
   const records = await OnlineStatusUpdate.find({});
   for (const record of records) {
-    if (record.expiresAt.getTime() <= Date.now()) {
-      await expireRecord(client, record);
-    } else {
-      schedule(client, record, UPDATE_INTERVAL_MS);
-    }
+    schedule(client, record);
   }
 }
 

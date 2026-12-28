@@ -6,17 +6,11 @@ module.exports = {
   description: 'Post and automatically refresh live player stats',
   slash: new SlashCommandBuilder()
     .setName('online')
-    .setDescription('Post live player stats in a channel for a duration')
+    .setDescription('Post live player stats and keep refreshing them every minute')
     .addChannelOption(option => option
       .setName('channel')
       .setDescription('Channel where the status message should be posted')
       .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
-      .setRequired(true))
-    .addIntegerOption(option => option
-      .setName('duration')
-      .setDescription('How long to keep updating, in minutes (1–1440)')
-      .setMinValue(1)
-      .setMaxValue(1440)
       .setRequired(true)),
   async execute(message) {
     return message.reply('Use the `/online` slash command to start automatic status updates.');
@@ -27,12 +21,11 @@ module.exports = {
     }
 
     const channel = interaction.options.getChannel('channel');
-    const duration = interaction.options.getInteger('duration');
     await interaction.deferReply({ ephemeral: true });
     try {
-      const statusMessage = await startOnlineUpdates(client, interaction.guild, channel, duration);
+      const statusMessage = await startOnlineUpdates(client, interaction.guild, channel);
       return interaction.editReply({
-        content: 'Online status will update in <#' + channel.id + '> for ' + duration + ' minute(s). ' + statusMessage.url,
+        content: 'Online status will keep updating in <#' + channel.id + '> every minute. ' + statusMessage.url,
       });
     } catch (error) {
       console.error('Could not start online status updates:', error);

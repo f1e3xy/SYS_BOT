@@ -17,7 +17,7 @@ The legacy prefix commands use `MESSAGE CONTENT INTENT`; temporary voice creatio
 
 ## Online status
 
-Use `/online` with a text channel and a duration in minutes from 1 to 1440. The bot posts live player counts from `https://jekxnostalgie.online/api/stats` and refreshes the message every minute. The update job is stored in MongoDB and resumes after a bot restart. The bot needs View Channel, Send Messages, Embed Links, and Read Message History in the selected channel.
+Use `/online` with a text channel. The bot posts live player counts from `https://jekxnostalgie.online/api/stats` and keeps refreshing the message every minute without stopping. The update job is stored in MongoDB and resumes after a bot restart. The bot needs View Channel, Send Messages, Embed Links, and Read Message History in the selected channel.
 
 ## Temporary voice
 
