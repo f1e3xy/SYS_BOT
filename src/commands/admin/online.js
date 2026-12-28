@@ -28,17 +28,16 @@ module.exports = {
 
     const channel = interaction.options.getChannel('channel');
     const duration = interaction.options.getInteger('duration');
+    await interaction.deferReply({ ephemeral: true });
     try {
       const statusMessage = await startOnlineUpdates(client, interaction.guild, channel, duration);
-      return interaction.reply({
+      return interaction.editReply({
         content: 'Online status will update in <#' + channel.id + '> for ' + duration + ' minute(s). ' + statusMessage.url,
-        ephemeral: true,
       });
     } catch (error) {
       console.error('Could not start online status updates:', error);
-      return interaction.reply({
+      return interaction.editReply({
         content: 'Could not start updates. Check that I can view the channel, send messages, embed links, and read message history there.',
-        ephemeral: true,
       });
     }
   },

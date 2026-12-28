@@ -3,8 +3,8 @@ const OnlineStatusUpdate = require('../database/models/OnlineStatusUpdate');
 
 const UPDATE_INTERVAL_MS = 60_000;
 const STATS_URL = 'https://jekxnostalgie.online/api/stats';
-const timers = new Map();
-const updating = new Set();
+const jobs = new Map();
+let nextGeneration = 0;
 
 async function fetchOnlineStats() {
   const response = await fetch(STATS_URL, { signal: AbortSignal.timeout(10_000) });
@@ -37,22 +37,26 @@ function buildOnlineEmbed(stats, expiresAt) {
 }
 
 function stopTimer(channelId) {
-  const timer = timers.get(channelId);
-  if (!timer) return;
-  clearInterval(timer.interval);
-  clearTimeout(timer.expiration);
-  timers.delete(channelId);
+  const job = jobs.get(channelId);
+  if (!job) return;
+  clearTimeout(job.timer);
+  jobs.delete(channelId);
+}
+
+async function resolveChannel(client, record) {
+  const guild = client.guilds.cache.get(record.guildId)
+    || await client.guilds.fetch(record.guildId).catch(() => null);
+  if (!guild) throw new Error('Guild ' + record.guildId + ' is not available.');
+  const channel = guild.channels.cache.get(record.channelId)
+    || await guild.channels.fetch(record.channelId).catch(() => null);
+  if (!channel?.isTextBased() || !channel.messages) {
+    throw new Error('Channel ' + record.channelId + ' is not an accessible text channel.');
+  }
+  return channel;
 }
 
 async function updateMessage(client, record) {
-  const guild = client.guilds.cache.get(record.guildId);
-  const channel = guild && (guild.channels.cache.get(record.channelId) || await guild.channels.fetch(record.channelId).catch(() => null));
-  if (!guild || !channel?.isTextBased() || !channel.messages) {
-    stopTimer(record.channelId);
-    await OnlineStatusUpdate.deleteOne({ channelId: record.channelId });
-    return null;
-  }
-
+  const channel = await resolveChannel(client, record);
   const stats = await fetchOnlineStats();
   const embed = buildOnlineEmbed(stats, record.expiresAt);
   let message = await channel.messages.fetch(record.messageId).catch(() => null);
@@ -66,36 +70,57 @@ async function updateMessage(client, record) {
   return message;
 }
 
-async function tick(client, channelId) {
-  if (updating.has(channelId)) return;
-  updating.add(channelId);
-  try {
-    const record = await OnlineStatusUpdate.findOne({ channelId });
-    if (!record) return stopTimer(channelId);
-    if (Date.now() >= record.expiresAt.getTime()) {
-      await updateMessage(client, record).catch(error => {
-        console.error('Final online status update failed for channel ' + channelId + ':', error);
-      });
-      stopTimer(channelId);
-      await OnlineStatusUpdate.deleteOne({ channelId }).catch(error => {
-        console.error('Could not remove expired online status update for channel ' + channelId + ':', error);
-      });
-      return;
-    }
-    await updateMessage(client, record);
-  } catch (error) {
-    console.error('Online status update failed for channel ' + channelId + ':', error);
-  } finally {
-    updating.delete(channelId);
-  }
+function scheduleNext(client, channelId, generation, delay) {
+  const job = jobs.get(channelId);
+  if (!job || job.generation !== generation) return;
+  clearTimeout(job.timer);
+  job.timer = setTimeout(() => tick(client, channelId, generation), Math.max(0, delay));
 }
 
-function schedule(client, record) {
+function schedule(client, record, firstDelay = UPDATE_INTERVAL_MS) {
   stopTimer(record.channelId);
-  const delay = Math.max(0, record.expiresAt.getTime() - Date.now());
-  const interval = setInterval(() => tick(client, record.channelId), UPDATE_INTERVAL_MS);
-  const expiration = setTimeout(() => tick(client, record.channelId), delay);
-  timers.set(record.channelId, { interval, expiration });
+  const generation = ++nextGeneration;
+  jobs.set(record.channelId, { generation, timer: null });
+  const remaining = Math.max(0, record.expiresAt.getTime() - Date.now());
+  scheduleNext(client, record.channelId, generation, Math.min(firstDelay, remaining));
+}
+
+async function expireRecord(client, record) {
+  await updateMessage(client, record).catch(error => {
+    console.error('Final online status update failed for channel ' + record.channelId + ':', error);
+  });
+  stopTimer(record.channelId);
+  await OnlineStatusUpdate.deleteOne({ channelId: record.channelId }).catch(error => {
+    console.error('Could not remove expired online status update for channel ' + record.channelId + ':', error);
+  });
+}
+
+async function tick(client, channelId, generation) {
+  const job = jobs.get(channelId);
+  if (!job || job.generation !== generation) return;
+
+  try {
+    const record = await OnlineStatusUpdate.findOne({ channelId });
+    if (!record) {
+      stopTimer(channelId);
+      return;
+    }
+
+    if (Date.now() >= record.expiresAt.getTime()) {
+      await expireRecord(client, record);
+      return;
+    }
+
+    await updateMessage(client, record);
+    const nextDelay = Math.min(UPDATE_INTERVAL_MS, Math.max(0, record.expiresAt.getTime() - Date.now()));
+    scheduleNext(client, channelId, generation, nextDelay);
+  } catch (error) {
+    console.error('Online status update failed for channel ' + channelId + ':', error);
+    const currentJob = jobs.get(channelId);
+    if (currentJob && currentJob.generation === generation) {
+      scheduleNext(client, channelId, generation, UPDATE_INTERVAL_MS);
+    }
+  }
 }
 
 async function startOnlineUpdates(client, guild, channel, durationMinutes) {
@@ -120,9 +145,9 @@ async function restoreOnlineUpdates(client) {
   const records = await OnlineStatusUpdate.find({});
   for (const record of records) {
     if (record.expiresAt.getTime() <= Date.now()) {
-      await tick(client, record.channelId);
+      await expireRecord(client, record);
     } else {
-      schedule(client, record);
+      schedule(client, record, UPDATE_INTERVAL_MS);
     }
   }
 }
